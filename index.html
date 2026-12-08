@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>El Hareketi ile Yakalama Oyunu</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Tone.js (Ses efektleri için) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+  <!-- MediaPipe El Takibi Kütüphaneleri -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&display=swap');
+
+    body {
+      font-family: 'Fredoka', sans-serif;
+      background: radial-gradient(circle at top, #0f172a, #020617);
+      overflow: hidden;
+      user-select: none;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    @keyframes pulseGlow {
+      0%, 100% { box-shadow: 0 0 25px rgba(56, 189, 248, 0.35); }
+      50% { box-shadow: 0 0 45px rgba(56, 189, 248, 0.65); }
+    }
+
+    .game-frame {
+      animation: pulseGlow 4s infinite ease-in-out;
+    }
+  </style>
+</head>
+<body class="text-white min-h-screen flex flex-col items-center justify-center p-2 sm:p-4">
+
+  <!-- Üst Bilgi ve Başlık -->
+  <div class="w-full max-w-4xl flex flex-wrap items-center justify-between gap-2 mb-3 px-2">
+    <div class="flex items-center gap-2">
+      <span class="text-2xl sm:text-3xl">🖐️</span>
+      <h1 class="text-lg sm:text-2xl font-bold bg-gradient-to-r from-cyan-400 to-emerald-400 bg-clip-text text-transparent">
+        El Takibi: Küre Avcısı
+      </h1>
+    </div>
+
+    <!-- Skor, Süre ve Rekor Göstergeleri -->
+    <div class="flex items-center gap-3 sm:gap-5 bg-slate-900/80 border border-slate-700/80 px-4 py-2 rounded-2xl shadow-lg">
+      <div class="text-center">
+        <div class="text-[11px] uppercase tracking-wider text-slate-400">Puan</div>
+        <div id="scoreDisplay" class="text-xl sm:text-2xl font-bold text-cyan-400">0</div>
+      </div>
+      <div class="h-7 w-[1px] bg-slate-700"></div>
+      <div class="text-center">
+        <div class="text-[11px] uppercase tracking-wider text-slate-400">Süre</div>
+        <div id="timeDisplay" class="text-xl sm:text-2xl font-bold text-amber-400">60</div>
+      </div>
+      <div class="h-7 w-[1px] bg-slate-700"></div>
+      <div class="text-center">
+        <div class="text-[11px] uppercase tracking-wider text-slate-400">Rekor</div>
+        <div id="highScoreDisplay" class="text-xl sm:text-2xl font-bold text-emerald-400">0</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Oyun Alanı -->
+  <div id="canvasWrapper" class="relative w-full max-w-4xl aspect-[4/3] max-h-[72vh] bg-slate-950 rounded-3xl border-2 border-cyan-500/50 overflow-hidden game-frame">
+    <!-- Gizli Video Kaynağı -->
+    <video id="webcam" class="hidden" autoplay playsinline></video>
+
+    <!-- Oyun Canvas -->
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- Kamera Durum Rozeti -->
+    <div id="handStatus" class="absolute top-3 left-3 bg-slate-900/75 backdrop-blur-md border border-slate-700 px-3 py-1.5 rounded-full text-xs sm:text-sm flex items-center gap-2 pointer-events-none">
+      <span id="statusDot" class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
+      <span id="statusText">Kamera başlatılıyor...</span>
+    </div>
+
+    <!-- Başlangıç / Oyun Sonu Katmanı -->
+    <div id="overlay" class="absolute inset-0 bg-slate-950/80 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center z-10">
+      <div id="overlayIcon" class="text-5xl sm:text-6xl mb-3">🎮</div>
+      <h2 id="overlayTitle" class="text-2xl sm:text-4xl font-bold text-white mb-2">
+        Ellerinle Oynamaya Hazır Mısın?
+      </h2>
+      <p id="overlayDesc" class="text-slate-300 text-sm sm:text-base max-w-md mb-6 leading-relaxed">
+        Kameraya bir veya iki elini göster. İşaret parmağının ucundaki enerji halkasıyla düşen meyve ve yıldızları yakala, bombalardan kaç!
+      </p>
+
+      <!-- Hata Mesaj Kutusu (alert() yerine) -->
+      <div id="errorBox" class="hidden bg-rose-500/20 border border-rose-500 text-rose-200 px-4 py-3 rounded-xl text-sm max-w-md mb-4"></div>
+
+      <button id="startBtn" class="px-8 py-3.5 rounded-2xl bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-slate-950 font-bold text-lg shadow-lg shadow-cyan-500/30 active:scale-95 transition transform cursor-pointer">
+        Oyunu Başlat
+      </button>
+    </div>
+  </div>
+
+  <!-- Alt Kontrol ve Bilgilendirme -->
+  <div class="w-full max-w-4xl mt-3 flex flex-wrap items-center justify-between gap-2 px-2 text-xs sm:text-sm text-slate-400">
+    <div class="flex items-center gap-4">
+      <span>🍎 Meyve: <strong class="text-emerald-400">+10</strong></span>
+      <span>⭐ Yıldız: <strong class="text-amber-400">+25</strong></span>
+      <span>💣 Bomba: <strong class="text-rose-400">-20</strong></span>
+    </div>
+    <div class="flex items-center gap-2">
+      <button id="downloadHtmlBtn" class="px-3 py-1.5 rounded-xl bg-cyan-900/60 hover:bg-cyan-800/80 text-cyan-200 border border-cyan-700/70 transition cursor-pointer">
+        ⬇️ HTML İndir
+      </button>
+      <button id="soundToggleBtn" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition cursor-pointer">
+        🔊 Ses: Açık
+      </button>
+    </div>
+  </div>
+
+  <script>
+// ... existing code ... -->
+    const startBtn = document.getElementById('startBtn');
+    const soundToggleBtn = document.getElementById('soundToggleBtn');
+    const downloadHtmlBtn = document.getElementById('downloadHtmlBtn');
+
+    // Sayfayı HTML dosyası olarak indirme
+    downloadHtmlBtn.addEventListener('click', () => {
+      const htmlContent = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+      const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'el_oyunu.html';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    });
+
+    // Oyun Durumu
+// ... existing code ... -->
